@@ -40,6 +40,10 @@ CATEGORIES_PATH = NOTES_DIR / "categories.json"
 # and overlaid on the built-in defaults at startup (see agents.load_agents) —
 # the same pattern as categories.json above.
 AGENTS_PATH = SETTINGS_DIR / "agents.json"
+# Assistants created by voice (create_agent): {key: {name, parent}}. Kept apart
+# from agents.json so the dashboard's "reset to defaults" — which drops a
+# persona's agents.json entry — can never delete an assistant.
+CREATED_AGENTS_PATH = SETTINGS_DIR / "created_agents.json"
 # Which persona is currently active, written by llm.Claude.switch_to on every
 # switch so the dashboard can show who the user is talking to. Read-only
 # telemetry — nothing in the agent reads it back.
@@ -202,9 +206,8 @@ KB_MEDIA_MODEL = "small.en"
 # --- Conversation memory --------------------------------------------------------
 # Each persona's exchanges live in conversations_<key> (agent_memory_collection
 # above): one record per user↔assistant exchange, written the moment its turn
-# ends. The pre-isolation shared collection is read-only legacy — its summary
-# records are readable by every persona and labelled as such.
-MEMORY_COLLECTION = "conversations"  # legacy shared archive, read-only
+# ends. The pre-isolation shared "conversations" collection stays on disk,
+# untouched, and no persona reads it (#74).
 # The "look deeper" tool must never look shallower than the Background it goes
 # beyond: it returned 3 while the block weighed 12 candidates (2026-09-17).
 MEMORY_SEARCH_RESULTS = 8            # exchanges the recall tool returns
@@ -250,11 +253,11 @@ CONTEXT_DEBUG_LOG = True          # candidate table + full block at DEBUG on the
 # the facts already known and says what became true (brain/facts.py): six
 # to-do items arrived in six exchanges on 2026-09-18 and top-k retrieval could
 # reach one of them; a list is one fact, kept current.
-QUERY_MODEL = "deepseek-v4-flash"    # on the turn's critical path; DeepSeek Flash by the user's choice (2026-09-22) — needs DEEPSEEK_API_KEY, else the turn falls back to the raw words
+QUERY_MODEL = "deepseek-flash"       # on the turn's critical path; DeepSeek Flash by the user's choice (2026-09-22) — needs DEEPSEEK_API_KEY, else the turn falls back to the raw words
 QUERY_RECENT_EXCHANGES = 4           # exchanges the rewrite reads for pronouns and topic
 QUERY_TIMEOUT_S = 8.0                # past this the turn retrieves on the raw utterance
 QUERY_FALLBACK_MODEL = "claude-haiku-4-5"   # takes over while QUERY_MODEL's provider fails: the rewrite is on the turn's critical path, so the fast one
-FACTS_MODEL = "deepseek-v4-flash"    # async; DeepSeek Flash by the user's choice (2026-09-22). Sonnet 5 was the measured baseline (harness, 7/7); re-measure after any change
+FACTS_MODEL = "deepseek-flash"       # async; DeepSeek Flash by the user's choice (2026-09-22). Sonnet 5 was the measured baseline (harness, 7/7); re-measure after any change
 FACTS_FALLBACK_MODEL = "claude-sonnet-5-5"  # takes over while FACTS_MODEL's provider fails: off the speaking path, so the careful one (Sonnet was the 7/7 baseline)
 FACTS_TIMEOUT_S = 60.0               # one extraction; there was none, and a hung call held the single memory worker for 901 s (2026-10-01) — the 99th percentile is 8 s
 FACTS_CANDIDATES = 12                # current facts the extractor sees by hybrid search on the exchange, so an addition becomes an update, not a duplicate
@@ -398,14 +401,17 @@ CONVO_MODELS = {
     # brain/llm/deepseek.py) — same Messages API, same tool_use/tool_result
     # blocks, so the whole tool loop and history machinery work unchanged.
     # Cheapest by far; needs DEEPSEEK_API_KEY in .env or the switch is refused.
-    "deepseek": "deepseek-v4-flash",      # cheap + fast external option
+    # DeepSeek's own floating name for its latest Flash: V4 Flash was retired
+    # 2026-09-10 and its old id only "temporarily" routes on (issue #80), so a
+    # pinned version id would break all three Flash users at once.
+    "deepseek": "deepseek-flash",         # cheap + fast external option
     "deepseek pro": "deepseek-v4-pro",    # DeepSeek's strongest
 }
 CONVO_MODEL_LABELS = {
     "claude-haiku-4-5": "Haiku 4.5",
     "claude-sonnet-5-5": "Sonnet 5.5",
     "claude-opus-5-5": "Opus 5.5",
-    "deepseek-v4-flash": "DeepSeek V4 Flash",
+    "deepseek-flash": "DeepSeek Flash",   # no version: the name floats
     "deepseek-v4-pro": "DeepSeek V4 Pro",
 }
 CONVO_MODEL = CONVO_MODELS["haiku"]   # low latency for back-and-forth (default)
@@ -508,6 +514,24 @@ def thinking_kwargs(model_id: str, effort: str = None) -> dict:
 # trading) lives in each agent's persona block in agents.py — splitting the
 # old monolithic CONVO_SYSTEM means fewer instructions competing for the
 # model's attention on any given turn.
+# Every time, count, amount and status a persona speaks needs a source it can
+# point to. On 2026-11-22 Tom, asked for "the latest statement we imported",
+# dated a 1:31 PM import "this morning around 1:30", invented "about an hour
+# later" for the next, and named the wrong one as latest: nothing said a
+# figure needs a source, and the one rule that touched it ("never a bare
+# 'I don't know'") pushed the other way (#87). Prices already had their own
+# rule (agents.QUOTE_RULES); this is the general one, in every persona's
+# prompt and in background delegations.
+SOURCE_RULE = (
+    "Never guess a time, a date, a count, an amount or a status. Each one "
+    "you state comes from a tool result in this turn or from a dated item you "
+    "can see — a message's time stamp, a Background item's date, a tool "
+    "note's stamp — and you say when it is from. Never turn a stamp into "
+    "'this morning' or 'about an hour later' unless the stamps say so. If "
+    "you have neither a tool result nor a dated item, say you don't know and "
+    "offer to check: an honest 'I don't know' beats a plausible guess."
+)
+
 CONVO_SYSTEM_BASE = (
     "You are a voice assistant. The user talks to you through a microphone and "
     "hears your replies spoken aloud, so keep responses short, natural, and "
@@ -518,6 +542,7 @@ CONVO_SYSTEM_BASE = (
     "time, the system — never from memory or conversation history when a tool can "
     "report it. What was said or decided in earlier conversations is different: "
     "that may come from the Background section without a tool call. "
+    + SOURCE_RULE + " "
     "Ground rules about your own actions: every action you take happens through a "
     "tool call, and tools are synchronous — they return their result before you "
     "speak. From your perspective a tool call can never hang, run in the "

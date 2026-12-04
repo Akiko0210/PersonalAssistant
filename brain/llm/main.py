@@ -533,6 +533,7 @@ class Claude:
                                      project=self._focused_project(key))
         system = system_blocks(
             DELEGATION_PROMPT.format(name=hat["name"], role=hat["role"])
+            + " " + cfg.SOURCE_RULE
             + "\n\n" + agents.instructions(key) + focus_prompt_block(self._ctx.focus),
             pull.block, self._record_block(key))
         # No switching tools in the background: the worker has no user to hand
@@ -544,8 +545,9 @@ class Claude:
         # user would never hear them, and their next question would land in a
         # project they didn't choose.
         tools = api_tools(include=hat["tools"] - {
-            "switch_agent", "ask_agent", "set_conversation_model",
-            "submit_order", "cancel_order", "focus_project"})
+            "switch_agent", "ask_agent", "create_agent",
+            "set_conversation_model", "submit_order", "cancel_order",
+            "focus_project"})
         messages = [{"role": "user", "content": task}]
         log.info("delegated task -> %s (%s)", key, model)
         resp = self._tool_loop(

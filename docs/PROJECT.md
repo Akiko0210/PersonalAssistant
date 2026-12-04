@@ -526,8 +526,8 @@ central list or dispatch chain.
   `search_discord_messages`, `get_recent_trades`.
 - **time** (`time_tools.py`): `get_current_time`.
 - **memory** (`memory_tools.py`): `recall` — the one tool past the Background:
-  the caller's OWN exchange index (plus the pre-isolation shared archive,
-  labelled; never another persona's) by topic, by time window, or by exchange
+  the caller's OWN exchange index (never another persona's, never the
+  pre-isolation shared archive) by topic, by time window, or by exchange
   id (a fact's `from`), plus the reference material the caller may read
   (common + private), cited. §7.
 - **working record** (`working_state_tools.py`, Tom/Linda/Alice):
@@ -560,7 +560,7 @@ central list or dispatch chain.
   auditable `tool_use` line in the log.
 - **model** (`model_tools.py`): `set_conversation_model` — switch the
   conversation model between Haiku 4.5, Sonnet 5.5, Opus 5.5, and (when
-  `DEEPSEEK_API_KEY` is set) DeepSeek V4 Flash / Pro by voice. DeepSeek runs
+  `DEEPSEEK_API_KEY` is set) DeepSeek Flash / V4 Pro by voice. DeepSeek runs
   through its Anthropic-compatible endpoint via `Claude.client_for`, so every
   model shares one code path; `config.model_provider` is the routing *name*,
   and `brain/llm/deepseek.py` owns the endpoint, key, and quirks.
@@ -577,7 +577,15 @@ central list or dispatch chain.
 - **agents** (`agent_tools.py`): `switch_agent` — hand the user over to another
   persona (deferred via `pending_switch`, so the goodbye finishes in the old
   voice); `ask_agent` — delegate a task to another persona in the background
-  (deferred via `pending_delegations`; result spoken as an interjection — §4).
+  (deferred via `pending_delegations`; result spoken as an interjection — §4);
+  `create_agent` (Tom only, #72) — a new persona under a new name, a copy of
+  the caller with a fresh context: its coded entry is the caller's coded
+  parent's (tools, brokers and record rules follow Tom's code), it starts with
+  the caller's dashboard edits, and every store, thread and record is keyed by
+  the new key, so all start empty. Listed in
+  `data/settings/created_agents.json`, apart from `agents.json` so a dashboard
+  reset can't delete one; refused unless the user's message says the name.
+  No delete yet, by request.
 - **trading** (`trading_tools.py`): `trading_status`, `get_quote`,
   `list_expirations`, `build_strategy`, `adjust_leg`, `set_order_terms`,
   `price_order` (live quotes + dxFeed greeks per leg and net; no broker
@@ -699,8 +707,9 @@ prompt-caching layout).
    turn: a failure or a `QUERY_TIMEOUT_S` timeout retrieves on the raw words.
    Records whose stamp is a flush time rather than a speech time (the old
    staging file's) are marked `approx`, render as "on or before …", and never
-   satisfy a window. The pre-isolation `conversations` collection stays
-   readable by all as legacy summaries.
+   satisfy a window. The pre-isolation `conversations` collection stays on
+   disk, untouched, and no persona reads it, not even as a fallback (#74): a
+   brand-new assistant once opened on July's summaries as its own past.
 3. **Fact store** (`brain/facts.py`, `facts_<key>`) — what is TRUE NOW,
    derived from the exchanges. Retrieval over exchanges answers "what was
    said"; it answers "what is the current state of X" badly by construction,
@@ -814,7 +823,7 @@ data/conversation_history/<key>.json  each persona's transcript (sanitized on ev
 data/memory/chroma/        Chroma index: notes, knowledge, per-agent knowledge_<key>,
                            conversations_<key> (two key records per exchange) and
                            facts_<key> (derived from them; rebuildable), plus the
-                           legacy shared conversations archive
+                           pre-isolation shared conversations archive (kept, never read)
 data/memory/working_state.db   each persona's working record (campaigns, notebook, list)
 data/settings/             dashboard edits: agents.json, config_overrides.json,
                            and agent_state.json (the active persona)

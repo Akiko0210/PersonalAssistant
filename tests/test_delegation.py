@@ -15,8 +15,10 @@ import queue
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from brain import agents
+from brain import history as hist
 from brain.memory import Rows
 import config as cfg
 from voice_agent import Agent
@@ -96,6 +98,15 @@ class TestRunDelegatedTask(unittest.TestCase):
         self.assertNotIn("switch_agent", names)
         self.assertNotIn("ask_agent", names)
         self.assertNotIn("set_conversation_model", names)
+
+    def test_background_tasks_carry_the_source_rule(self):
+        # #87: a delegated report is read aloud too, so it may not guess
+        # a time or a number any more than the foreground persona may.
+        c = make_claude([text_reply("done")])
+        c.run_delegated_task("tom", "when was the last import?")
+        system = "".join(b["text"] for b in c.client.messages.calls[0]["system"])
+        self.assertIn(cfg.SOURCE_RULE, system)
+        self.assertIn(cfg.SOURCE_RULE, cfg.CONVO_SYSTEM_BASE)
 
     def test_delegate_memory_search_is_scoped_to_the_delegate(self):
         # "Tom asks Alice what we discussed" only works if the delegated
@@ -287,13 +298,18 @@ class TestInterjectionDelivery(unittest.TestCase):
         # #38: Tom's thread gets the import result, then one line in his
         # voice — even while the user is talking to Alice.
         shell = _Shell(active="alice")
-        Agent.report_statement_import(shell, True, "Imported IRA.csv: 7 orders.")
+        dropped, delivered = "2026-11-22T14:53:00-08:00", "2026-11-22T15:40:00-08:00"
+        with mock.patch.object(hist, "now_iso", return_value=dropped):
+            Agent.report_statement_import(shell, True, "Imported IRA.csv: 7 orders.")
         self.assertTrue(shell.interject.is_set())  # wakes an idle listen
-        Agent._deliver_interjections(shell)
+        with mock.patch.object(hist, "now_iso", return_value=delivered):
+            Agent._deliver_interjections(shell)
         self.assertEqual(len(shell.notes), 1)
         persona, text = shell.notes[0]
         self.assertEqual(persona, "tom")
         self.assertIn("Imported IRA.csv: 7 orders.", text)
+        # #87: the note carries the drop's time, not the later delivery's.
+        self.assertTrue(text.startswith(hist.time_prefix(dropped)), text)
         self.assertEqual(shell.spoken[0][0],
                          "Tom here — your statement is in the trade log.")
         self.assertEqual(shell.voices[0][0], agents.AGENTS["tom"]["tts_voice"])
@@ -307,13 +323,19 @@ class TestInterjectionDelivery(unittest.TestCase):
         self.assertIn("no TOTAL row", shell.notes[0][1])
         self.assertIn("wasn't imported", shell.spoken[0][0])
 
-    def test_deferred_while_muted(self):
+    def test_delivered_while_muted(self):
+        # Mute stops listening, not speaking: a muted user typing on the
+        # dashboard never heard Bob's prepared note (2026-11-17 16:50, #76).
         shell = _Shell()
         shell.audio.muted.set()
-        shell.interjections.put({"agent": "bob", "text": "x", "note": None})
+        note = {"title": "Two Working Plans", "category": "Trading"}
+        shell.interjections.put({"agent": "bob", "text": "", "note": note,
+                                 "excerpt": None})
+        shell.interjections.put({"agent": "bob", "text": "done", "note": None})
         Agent._deliver_interjections(shell)
-        self.assertEqual(shell.spoken, [])
-        self.assertFalse(shell.interjections.empty())  # still queued
+        self.assertEqual(shell.saved, [(note, "Bob", None)])
+        self.assertIn("Bob came back — done", [t for t, _ in shell.spoken])
+        self.assertTrue(shell.interjections.empty())
 
     def test_deferred_while_user_speech_is_buffered(self):
         shell = _Shell()
@@ -413,3 +435,52 @@ class TestDelegationSnapshot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFolderQuestionAnswer(unittest.TestCase):
+    """The folder question (Agent._ask) takes a typed answer too: a muted user
+    can only type, and a background note now reaches them (#76)."""
+
+    def ask(self, script):
+        """Run _ask with collect_utterance replaced by `script`, a list of
+        callables run one per wait (each may queue a message or set the wake);
+        every wait ends with no speech. Returns (answer, asking seen)."""
+        from tests.agent_fixtures import make_agent
+        agent = make_agent()
+        agent._speaking_name = "Bob"
+        seen, steps = [], iter(script)
+
+        def collect(interrupt=None, endpoint_ms=None, wake=None):
+            seen.append(agent.asking)
+            next(steps, lambda a: None)(agent)
+            return None
+        agent.audio.collect_utterance = collect
+        answer = Agent._ask(agent, "Which folder, Trading or Ideas?")
+        self.assertIsNone(agent.asking)  # cleared once answered
+        return answer, seen, agent
+
+    @staticmethod
+    def typed(text):
+        def step(agent):
+            agent.typed.put((text, "iratom"))
+            agent.interject.set()
+        return step
+
+    def test_a_typed_message_is_the_answer(self):
+        answer, seen, _ = self.ask([self.typed("Trading")])
+        self.assertEqual(answer, "Trading")
+        self.assertEqual(seen[0], {"name": "Bob",
+                                   "question": "Which folder, Trading or Ideas?"})
+
+    def test_a_background_result_does_not_end_the_question(self):
+        def result_lands(agent):
+            agent.interjections.put({"agent": "alice", "text": "x", "note": None})
+            agent.interject.set()
+        answer, seen, agent = self.ask([result_lands, self.typed("Ideas")])
+        self.assertEqual(answer, "Ideas")
+        self.assertEqual(len(seen), 2)               # it kept waiting
+        self.assertEqual(agent.interjections.qsize(), 1)  # spoken at the next gap
+
+    def test_no_answer_is_empty_as_before(self):
+        answer, _, _ = self.ask([])
+        self.assertEqual(answer, "")

@@ -177,21 +177,19 @@ class TestLabels(unittest.TestCase):
         # Or a re-index after labeling would duplicate the exchange.
         self.assertEqual(exchange_id("tom", user()), exchange_id("tom", user(project=29)))
 
-    def test_a_project_search_reads_only_its_label_and_skips_the_legacy_archive(self):
+    def test_a_project_search_reads_only_its_label(self):
         self.mem.index_exchanges([user("rooftop save", project=29), assistant(),
                                   user("rooftop other"), assistant()], "tom")
         rows = self.mem.query_rows("rooftop", 8, "tom", project=29)
         self.assertEqual({h.meta["project"] for h in rows.lexical}, {29})
         name = cfg.agent_memory_collection("tom")
         self.assertEqual(self.cols[name].wheres[-1], {"project": 29})
-        self.assertNotIn(cfg.MEMORY_COLLECTION, self.cols)
 
     def test_an_ordinary_search_is_untouched(self):
         self.mem.index_exchanges([user("rooftop save", project=29), assistant(),
                                   user("rooftop other"), assistant()], "tom")
         rows = self.mem.query_rows("rooftop", 8, "tom")
         self.assertEqual(len(rows.lexical), 2)
-        self.assertIn(cfg.MEMORY_COLLECTION, self.cols)
         self.assertIsNone(self.cols[cfg.agent_memory_collection("tom")].wheres[-1])
 
     def _fact(self):

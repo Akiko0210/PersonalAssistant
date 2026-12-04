@@ -251,6 +251,13 @@ offer to ask her. Accept, and Alice answers from her own memory as a spoken
 interjection. Each thread's transcript is kept on disk for the dashboard
 (`HISTORY_MAX_MESSAGES` in `config.py`).
 
+**A fresh copy of Tom.** Say "Tom, create an agent called Noah" and Noah
+appears: Tom's role, tools, accounts, model and voice, with an empty thread
+and no memory, like starting a new session. Say "Noah, …" or "switch to Noah"
+to switch over; Noah keeps a separate conversation from then on and survives a
+restart. The name must be one word that no persona already answers to. There
+is no delete yet.
+
 **What the model actually sees each turn is chosen by relevance, not by a
 window.** Every user/assistant exchange is embedded into that persona's own
 `conversations_<name>` collection in Chroma as the turn ends, and — after the
@@ -273,8 +280,7 @@ not whichever items happened to rank. The `recall` tool is there for digging
 deeper: a follow-up the Background raised, the exact exchanges behind a fact,
 or a stretch of time ("what did we talk about this morning around 9:40?",
 "yesterday") read back in order. Conversations from before the per-persona
-split live in a shared legacy archive every persona can read, labelled as
-such. Every turn is logged (`query`, `context pull` and `remembered exchange`
+split are kept in a shared archive on disk that no persona reads. Every turn is logged (`query`, `context pull` and `remembered exchange`
 lines in the session log, with the full candidate table when
 `CONTEXT_DEBUG_LOG` is on) so the thresholds can be tuned from what was
 actually retrieved; `scripts/rebuild_facts.py` regenerates a persona's facts
@@ -327,7 +333,15 @@ save is **delegated**: Tom hands the task to Bob, who works in the background
 while your conversation continues uninterrupted. When the note is ready, Bob
 speaks up in his own voice at the next pause. If the request named a folder,
 he files it there and says so; otherwise he asks which folder. You never leave
-the conversation you were in.
+the conversation you were in. This works while muted too: muting stops the
+agent listening, not speaking.
+
+**Answering a folder question by typing.** While Bob (or whoever is saving)
+waits for your folder answer, the dashboard says so in words: a box right
+above the Conversation page's message box reads "Bob is asking: … Type your
+answer here, or say it.", and a link in the sidebar points there from any
+page. Your next typed message is that answer, not a new message to the
+assistant you were talking to.
 
 A persona contacts another one **only when you name them** in that message.
 Asked "do you remember…", it answers from its own working record and
@@ -624,7 +638,7 @@ mid-conversation and it switches from that reply onward:
 - "switch to Opus" / "use the smartest model" → **Opus 5.5** (most capable, slowest)
 - "use Sonnet" → **Sonnet 5.5** (stronger reasoning, a little slower)
 - "go back to the fast one" → **Haiku 4.5**
-- "use the cheap one" / "switch to DeepSeek" → **DeepSeek V4 Flash** (external, by far the cheapest)
+- "use the cheap one" / "switch to DeepSeek" → **DeepSeek Flash** (external, by far the cheapest)
 - "use DeepSeek pro" → **DeepSeek V4 Pro** (DeepSeek's strongest)
 
 The DeepSeek options talk to DeepSeek's Anthropic-compatible API through the same
