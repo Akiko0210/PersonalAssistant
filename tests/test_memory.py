@@ -84,6 +84,45 @@ class TestIndexing(unittest.TestCase):
                                                   skip_existing=False), 1)
 
 
+class TestPageBefore(unittest.TestCase):
+    """The dashboard's scroll back past the trimmed thread (#94)."""
+
+    def setUp(self):
+        self.cols = {}
+        self.mem = memory_over(self.cols)
+
+    def index(self, *stamped):
+        for text, ts in stamped:
+            self.mem.index_exchanges([user(text, ts), assistant(f"re {text}")], "alice")
+
+    def page(self, before, n):
+        messages, more = self.mem.page_before(
+            "alice", datetime.fromisoformat(before).timestamp(), n)
+        return [m["content"] for m in messages if m["role"] == "user"], more
+
+    def test_pages_walk_back_to_the_start_without_gap_or_repeat(self):
+        self.index(*[(f"q{h}", f"2026-10-01T{h:02}:00:00-07:00") for h in range(5)])
+        self.assertEqual(self.page("2026-10-01T04:00:00-07:00", 2), (["q2", "q3"], True))
+        self.assertEqual(self.page("2026-10-01T02:00:00-07:00", 2), (["q0", "q1"], False))
+        self.assertEqual(self.page("2026-10-01T00:00:00-07:00", 2), ([], False))
+
+    def test_exchanges_sharing_a_stamp_stay_on_one_page(self):
+        # The stamp is the cursor: split the group and its first half is lost.
+        same = "2026-09-14T14:21:16"
+        self.index(("a", "2026-09-13T09:00:00"), ("b", same), ("c", same), ("d", same))
+        self.assertEqual(self.page("2026-09-15T00:00:00", 1), (["b", "c", "d"], True))
+
+    def test_messages_read_like_the_thread_and_admit_a_rough_time(self):
+        self.mem.index_exchanges(
+            [user("list?", "2026-09-14T14:21:16"),
+             assistant("Two items:\n1. milk"), assistant("(Note to self.)")], "alice")
+        messages, _ = self.mem.page_before("alice", float("inf"), 5)
+        self.assertEqual(messages, [
+            {"role": "user", "content": "list?", "ts": "2026-09-14T14:21:16", "approx": True},
+            {"role": "assistant", "content": "Two items:\n1. milk", "ts": ""},
+            {"role": "assistant", "content": "(Note to self.)", "ts": ""}])
+
+
 class TestExtractorMarks(unittest.TestCase):
     def test_unread_exchanges_come_oldest_first_and_marks_stick(self):
         cols = {}

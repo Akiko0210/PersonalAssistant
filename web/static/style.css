@@ -392,7 +392,11 @@ code, pre { font-family: ui-monospace, Consolas, "Cascadia Mono", monospace; }
    heavy zoom instead of wrapping back into 154px of furniture. */
 .main.chat-page .agent-tab { flex: 1 1 100px; text-align: center; padding: 10px 8px; }
 
-.chat { display: flex; flex-direction: column; gap: 12px; }
+.chat-msgs { display: flex; flex-direction: column; gap: 12px; }
+/* Sits above the first message. With nothing left to load it is only a line to
+   read ("This is the beginning"), so it stops looking pressable. */
+.btn-ghost-lg.chat-older { display: block; width: 100%; margin-bottom: 12px; font-size: 17px; overflow-anchor: none; }
+.btn-ghost-lg.chat-older[aria-disabled="true"] { border-color: transparent; cursor: default; }
 .msg { max-width: 76%; border-radius: 12px; padding: 11px 15px; font-size: 14.5px; }
 .msg.user {
   align-self: flex-end; background: var(--accent-soft);

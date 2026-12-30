@@ -76,6 +76,10 @@ def exchange_id(owner, user_msg) -> str:
     return f"xc_{owner}_{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}"
 
 
+# Where one message ends and the next begins inside a stored exchange document
+# (_message_text wrote the "role: " prefixes).
+_TURN = re.compile(r"\n(?=(?:user|assistant): )")
+
 COMPANION = ":a"  # id suffix of an exchange's assistant-half key record
 
 
@@ -472,6 +476,31 @@ class ConversationMemory(HybridStore):
         (1.5.9, probed 2026-09-22), so the one key is all that is written."""
         self._col_for(cfg.agent_memory_collection(owner)).update(
             ids=[xid], metadatas=[{"extracted": True}])
+
+    def page_before(self, owner, epoch, n) -> tuple:
+        """The `n` exchanges of `owner` just before `epoch`, oldest first, as
+        history-shaped messages, plus whether older ones remain — the
+        dashboard's scroll back past the trimmed thread. Exchanges sharing a
+        stamp are never split across pages: `epoch` is the only cursor, and
+        flush-time stamps repeat (five of Bob's on 2026-09-14), so a split
+        would lose the rest of the group. The reply carries no `ts` — the
+        index knows only when the user spoke."""
+        _, _, docs, metas = self._lexical_index(cfg.agent_memory_collection(owner))
+        rows = sorted(((m["epoch"], d, m) for d, m in zip(docs, metas)
+                       if m.get("kind") == "exchange" and m.get("epoch", epoch) < epoch),
+                      key=lambda r: r[0])
+        start = max(0, len(rows) - n)
+        while start and rows[start - 1][0] == rows[start][0]:
+            start -= 1
+        messages = []
+        for _, doc, meta in rows[start:]:
+            for part in _TURN.split(doc):
+                role, _, text = part.partition(": ")
+                m = {"role": role, "content": text, "ts": ""}
+                if role == "user":
+                    m.update(ts=meta["ts"], approx=bool(meta.get("approx")))
+                messages.append(m)
+        return messages, start > 0
 
     # --- retrieval ------------------------------------------------------------
     def query_rows(self, query: str, n: int = None, caller=None, *,

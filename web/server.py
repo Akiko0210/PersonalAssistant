@@ -749,6 +749,28 @@ def api_history(limit=200, agent=None):
                        for k, a in agents_registry.AGENTS.items()]}
 
 
+OLDER_PAGE = 20  # exchanges per scroll back — a few screens of reading
+
+
+def api_history_older(live, agent, before):
+    """GET /api/history/older -> (status, body): the exchanges of `agent` from
+    before the ISO stamp `before`, out of the exchange index. The saved thread
+    is trimmed to HISTORY_MAX_MESSAGES, under an hour on a busy day; the index
+    keeps everything. Read through the live Agent's own store, since this
+    module may not import chromadb — so a standalone page has none to give."""
+    if live is None:
+        return 409, {"error": "Older messages need the running agent — open its "
+                              f"dashboard at http://127.0.0.1:{cfg.DASHBOARD_PORT}/"}
+    if agent not in agents_registry.AGENTS:
+        return 400, {"error": f"unknown agent {agent!r}"}
+    try:
+        epoch = datetime.fromisoformat(before).timestamp()
+    except ValueError:
+        return 400, {"error": "`before` must be an ISO timestamp"}
+    messages, more = live.llm.memory.page_before(agent, epoch, OLDER_PAGE)
+    return 200, {"messages": messages, "more": more}
+
+
 def api_knowledge():
     manifest = read_json(cfg.KNOWLEDGE_MANIFEST, {})
     docs = [{"hash": h[:12], **info} for h, info in manifest.items()]
@@ -1079,6 +1101,9 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/history":
                 return self._send(200, api_history(int(arg("limit", "200")),
                                                    arg("agent", None)))
+            if route == "/api/history/older":
+                return self._send(*api_history_older(
+                    self.server.agent, arg("agent"), arg("before", "")))
             if route == "/api/knowledge":
                 return self._send(200, api_knowledge())
             if route == "/api/knowledge/job":

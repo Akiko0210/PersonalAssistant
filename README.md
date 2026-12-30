@@ -214,6 +214,12 @@ The exchange then appears in the transcript above like any spoken turn; the
 page watches for it, since the agent writes history only once it has finished
 answering.
 
+**Reading back:** scroll to the top of the transcript and the page keeps
+loading older messages, back to that persona's first conversation. Older
+messages show the words only, not the tool calls behind them. They come from
+the running agent, so the standalone dashboard (`dashboard.bat`) shows just the
+latest thread.
+
 How it works: the agent **serves the dashboard itself** (localhost:8765, from
 inside its own process — `web/server.py`'s `serve_embedded`), so a button
 click is a direct method call on the running agent. A standalone dashboard

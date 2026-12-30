@@ -102,6 +102,26 @@ class DispatchTests(unittest.TestCase):
                          {"name": "Bob", "question": "Which folder?"})
 
 
+class OlderHistoryTests(unittest.TestCase):
+    STAMP = "2026-12-29T13:34:46-08:00"
+
+    def test_reads_the_live_agents_index(self):
+        live = mock.Mock()
+        live.llm.memory.page_before.return_value = ([{"role": "user"}], True)
+        self.assertEqual(dashboard.api_history_older(live, "bob", self.STAMP),
+                         (200, {"messages": [{"role": "user"}], "more": True}))
+        live.llm.memory.page_before.assert_called_once_with(
+            "bob", 1798580086.0, dashboard.OLDER_PAGE)
+
+    def test_bad_requests_and_a_standalone_page_say_why(self):
+        for args, status, words in (((None, "bob", self.STAMP), 409, "running agent"),
+                                    ((mock.Mock(), "nobody", self.STAMP), 400, "nobody"),
+                                    ((mock.Mock(), "bob", ""), 400, "timestamp")):
+            got, body = dashboard.api_history_older(*args)
+            self.assertEqual(got, status)
+            self.assertIn(words, body["error"])
+
+
 class TypedMessageTests(unittest.TestCase):
     def test_queueing_wakes_the_idle_listener(self):
         agent = make_agent()

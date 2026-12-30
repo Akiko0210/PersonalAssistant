@@ -750,6 +750,9 @@ views.config = async function () {
 let convoAgent = null;  // persona whose thread is shown; null = follow active
 let convoSig = null;    // signature of the thread as last rendered
 let convoShown = null;  // which persona that render showed (scroll decisions)
+let convoThread = [];   // the saved thread as last rendered
+let convoOlder = [];    // messages above it, paged in by scrolling up
+let convoMore = true;   // the index may hold still older ones
 
 /* The transcript is its own scroller (see .main.chat-page), so "go to the
    newest message" is a scroll of that box, not of the window. */
@@ -777,6 +780,16 @@ views.conversation = async function () {
      just switched threads — never yank them off old messages they scrolled
      up to read. */
   const stick = data.agent !== convoShown || wasAtEnd;
+  /* Each new turn trims old messages off the front of the thread. For someone
+     reading back, those move into the older list, or the page would lose them
+     between the two. If the old thread no longer overlaps the new one there is
+     a gap we can't see into, so start over. At the bottom nothing older is on
+     screen: drop it, and an all-day page stays small. */
+  const first = JSON.stringify(data.messages[0]);
+  const cut = stick ? -1 : convoThread.findIndex(m => JSON.stringify(m) === first);
+  if (cut < 0) { convoOlder = []; convoMore = true; }
+  else convoOlder = convoOlder.concat(convoThread.slice(0, cut));
+  convoThread = data.messages;
   convoSig = historySig(data);
   convoShown = data.agent;
 
@@ -814,22 +827,26 @@ views.conversation = async function () {
      two cues a chat app gives. `ts` is the end of the turn that wrote the
      message and is empty on anything saved before stamping existed, which
      shows as no time rather than a made-up one. */
-  let idx = 0, lastDay = "";
-  const msgs = data.messages.map(m => {
-    const t = m.ts ? new Date(m.ts) : null;
-    const stamp = t && !isNaN(t)
-      ? t.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
-    const day = t && !isNaN(t)
-      ? t.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) : "";
-    const divider = day && day !== lastDay ? `<div class="chat-day">${esc(day)}</div>` : "";
-    if (day) lastDay = day;
-    const content = typeof m.content === "string"
-      ? `<div>${esc(m.content)}</div>`
-      : m.content.map(b => blockHtml(b, idx++)).join("");
-    return `${divider}<div class="msg ${m.role === "user" ? "user" : "assistant"}">
-      <div class="m-role">${m.role === "user" ? "You" : "Agent"}${
-        stamp ? ` <span class="m-time">${esc(stamp)}</span>` : ""}</div>${content}</div>`;
-  }).join("");
+  const thisYear = new Date().getFullYear();
+  function transcript() {
+    let idx = 0, lastDay = "";
+    return convoOlder.concat(convoThread).map(m => {
+      const t = m.ts ? new Date(m.ts) : null;
+      const stamp = t && !isNaN(t) ? (m.approx ? "about " : "") +
+        t.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+      const day = t && !isNaN(t)
+        ? t.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric",
+            ...(t.getFullYear() !== thisYear && { year: "numeric" }) }) : "";
+      const divider = day && day !== lastDay ? `<div class="chat-day">${esc(day)}</div>` : "";
+      if (day) lastDay = day;
+      const content = typeof m.content === "string"
+        ? `<div>${esc(m.content)}</div>`
+        : m.content.map(b => blockHtml(b, idx++)).join("");
+      return `${divider}<div class="msg ${m.role === "user" ? "user" : "assistant"}">
+        <div class="m-role">${m.role === "user" ? "You" : "Agent"}${
+          stamp ? ` <span class="m-time">${esc(stamp)}</span>` : ""}</div>${content}</div>`;
+    }).join("");
+  }
 
   /* Threads are per-persona: one stacked row of big buttons picks whose
      conversation is on screen. */
@@ -840,7 +857,10 @@ views.conversation = async function () {
   main.innerHTML = header("Conversation",
     `${esc((data.agents || []).find(a => a.key === data.agent)?.name || data.agent)}'s thread — ${data.total} message(s) persisted, restored on next boot.`) +
     `<div class="agent-tabs">${agentBtns}</div>
-     <div class="chat">${msgs || '<div class="card empty">No conversation history yet</div>'}</div>
+     <div class="chat">
+       <button class="btn-ghost-lg chat-older" id="chat-older"></button>
+       <div class="chat-msgs"></div>
+     </div>
      <form class="composer" id="chat-form">
        <div class="asking-note" id="chat-asking" role="status" hidden></div>
        <input type="text" id="chat-text" aria-label="Message to the agent"
@@ -849,12 +869,50 @@ views.conversation = async function () {
        <div class="send-note" id="chat-note" role="status"></div>
      </form>`;
 
-  main.querySelectorAll(".tool-chip").forEach(b => b.onclick = () => {
-    const d = main.querySelector(`[data-detail="${b.dataset.tool}"]`);
+  const chat = $(".chat"), list = $(".chat-msgs"), older = $("#chat-older");
+  list.onclick = (ev) => {
+    const b = ev.target.closest(".tool-chip");
+    const d = b && list.querySelector(`[data-detail="${b.dataset.tool}"]`);
     if (!d) return;
     d.hidden = !d.hidden;
     b.classList.toggle("open", !d.hidden);
-  });
+  };
+
+  /* The button above the first message is the control and the status in one:
+     scrolling near the top presses it, and it always says what is up there. */
+  function paint() {
+    const pending = list.querySelectorAll(".pending");
+    list.innerHTML = transcript() || '<div class="card empty">No conversation history yet</div>';
+    list.append(...pending);
+    // Not `disabled`: a high-contrast theme greys that out, and this is text to read.
+    older.setAttribute("aria-disabled", String(!convoMore));
+    older.textContent = convoMore ? "Show older messages" : "This is the beginning";
+    older.hidden = !convoThread.length;
+  }
+  let loading = false, failed = false;
+  async function loadOlder() {
+    if (loading || !convoMore) return;
+    loading = true;
+    failed = false;
+    older.textContent = "Loading older messages…";
+    const before = convoOlder.concat(convoThread).find(m => m.ts)?.ts || "";
+    try {
+      const page = await api("/api/history/older?" +
+        new URLSearchParams({ agent: data.agent, before }));
+      if (!chat.isConnected) return;  // re-rendered meanwhile; that view loads its own
+      const fromEnd = chat.scrollHeight - chat.scrollTop;
+      convoOlder = page.messages.concat(convoOlder);
+      convoMore = page.more;
+      paint();
+      chat.scrollTop = chat.scrollHeight - fromEnd;  // same words under the eye
+    } catch (e) {
+      failed = true;  // scrolling stops asking; pressing the button asks again
+      older.textContent = `${e.message} — press to try again`;
+    } finally { loading = false; }
+  }
+  older.onclick = loadOlder;
+  chat.onscroll = () => { if (chat.scrollTop < 200 && !failed) loadOlder(); };
+  paint();
 
   main.querySelectorAll(".agent-tab").forEach(b => b.onclick = () => {
     convoAgent = b.dataset.agent;
@@ -884,7 +942,7 @@ views.conversation = async function () {
       // Show it in the transcript straight away. It isn't in history yet (the
       // agent writes that only once it has answered), so it's marked pending
       // until the real exchange arrives and replaces it.
-      $(".chat").insertAdjacentHTML("beforeend",
+      $(".chat-msgs").insertAdjacentHTML("beforeend",
         `<div class="msg user pending"><div class="m-role">You · sending</div>
          <div>${esc(text)}</div></div>`);
       chatToEnd();
