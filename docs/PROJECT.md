@@ -891,7 +891,7 @@ history never does.
 
 | Limit | Now | What happens past it |
 | --- | --- | --- |
-| Conversation transcript | **40 messages** (`HISTORY_MAX_MESSAGES`, adjustable 4–200 on the Config page) | oldest turns fall off the dashboard's transcript — they were indexed the moment they ended (§7), so the model can still retrieve them; the count stops growing |
+| Conversation transcript | **40 messages** (`HISTORY_MAX_MESSAGES`, adjustable 4–200 on the Config page) | oldest turns fall off the saved thread — scrolling up on the Conversation page pages them back in from the exchange index (`ConversationMemory.page_before`); they were indexed the moment they ended (§7), so the model can still retrieve them; the count stops growing |
 | Model context per turn | last **2 exchanges** verbatim + **4000 + 3000 chars** of retrieved Background (`CONTEXT_*`, Config page) | lower-ranked candidates are dropped (facts about an entity the question names come first and are never cut); the `context pull` log line shows what was kept |
 | Dashboard note search | every note file opened per query (**291 notes** when this was written — check the Overview page for today's count) | linear; fine at hundreds, slow in the low thousands. Deliberately a substring scan — semantic search stays a voice feature (Chroma), so this path never loads the embedding model |
 | Turns | **one at a time** | the loop is blocking. A typed message waits for an utterance boundary; during note-taking it waits for the note to end. Background delegations (`ask_agent`) are the exception — they run on threads and speak their result at the next gap |
