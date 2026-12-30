@@ -15,7 +15,7 @@
     },
     {
       "name": "dashboard-mac",
-      "runtimeExecutable": "/Users/akiko/Documents/projects/Personal Assistant/.venv/bin/python",
+      "runtimeExecutable": "/Users/akiko/Projects/PersonalAssistant/.venv/bin/python",
       "runtimeArgs": [
         "-m",
         "web.server",
